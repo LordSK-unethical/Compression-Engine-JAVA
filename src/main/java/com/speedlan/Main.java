@@ -65,14 +65,27 @@ public class Main {
         System.out.println("Using algorithm: " + algorithm.name() + " for " + extension + " file");
 
         long startTime = System.nanoTime();
+        
         switch (algorithm) {
             case LZ4 -> compressWithLZ4(filePath, outputPath);
-            case AVIF -> convertToAVIF(filePath, COMPRESSED_DIR.resolve(fileName + ".avif"));
+            case JXL -> {
+                try {
+                    convertToJXL(filePath, COMPRESSED_DIR.resolve(fileName + ".jxl"));
+                    outputPath = COMPRESSED_DIR.resolve(fileName + ".jxl");
+                } catch (IOException e) {
+                    if (e.getMessage().contains("not found or not installed")) {
+                        System.out.println("JPEG XL not available - skipping image file");
+                        return;
+                    }
+                    throw e;
+                }
+            }
             case NONE -> {
                 System.out.println("Video file - no compression applied, copying as-is");
                 Files.copy(filePath, outputPath, StandardCopyOption.REPLACE_EXISTING);
             }
         }
+        
         long endTime = System.nanoTime();
         double durationSeconds = (endTime - startTime) / 1_000_000_000.0;
         double durationMs = (endTime - startTime) / 1_000_000.0;
@@ -95,10 +108,11 @@ public class Main {
             Path outputPath = Paths.get(originalName);
             decompressLZ4(compressedFile, outputPath);
             System.out.println("Decompressed file saved to: " + outputPath.toAbsolutePath());
-        } else if (inputPath.endsWith(".avif")) {
-            Path outputPath = Paths.get(inputPath.replace(".avif", ".png"));
-            convertFromAVIF(compressedFile, outputPath);
-            System.out.println("Converted file saved to: " + outputPath.toAbsolutePath());
+        } else if (inputPath.endsWith(".jxl")) {
+            String originalName = inputPath.replace(".jxl", "");
+            Path outputPath = Paths.get(originalName);
+            convertFromJXL(compressedFile, outputPath);
+            System.out.println("Decompressed file saved to: " + outputPath.toAbsolutePath());
         } else {
             Path outputPath = Paths.get(inputPath);
             Files.copy(compressedFile, outputPath, StandardCopyOption.REPLACE_EXISTING);
@@ -110,7 +124,7 @@ public class Main {
         if (VIDEO_EXTENSIONS.contains(extension.toLowerCase())) {
             return CompressionAlgorithm.NONE;
         } else if (IMAGE_EXTENSIONS.contains(extension.toLowerCase())) {
-            return CompressionAlgorithm.AVIF;
+            return CompressionAlgorithm.JXL;
         }
         return CompressionAlgorithm.LZ4;
     }
@@ -149,13 +163,10 @@ public class Main {
         }
     }
 
-    private static void convertToAVIF(Path input, Path output) throws IOException, InterruptedException {
+    private static void convertToJXL(Path input, Path output) throws IOException, InterruptedException {
         try {
             ProcessBuilder pb = new ProcessBuilder(
-                    "ffmpeg", "-y", "-i", input.toString(),
-                    "-c:v", "libaom-av1", "-crf", "30",
-                    "-progress", "pipe:1", "-nostats",
-                    output.toString()
+                    "cjxl", "--lossless_jpeg=0", "-q", "95", input.toString(), output.toString()
             );
             pb.redirectErrorStream(true);
             Process process = pb.start();
@@ -163,35 +174,32 @@ public class Main {
             BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
             String line;
             while ((line = reader.readLine()) != null) {
-                if (line.startsWith("out_time_ms=")) {
-                    System.out.print("\rEncoding: " + (Long.parseLong(line.split("=")[1]) / 1_000_000) + " ms");
-                }
+                System.out.println(line);
             }
             
             int exitCode = process.waitFor();
-            System.out.println();
             if (exitCode != 0) {
-                throw new IOException("FFmpeg conversion failed with exit code: " + exitCode);
+                throw new IOException("JPEG XL conversion failed with exit code: " + exitCode);
             }
         } catch (IOException e) {
-            throw new IOException("FFmpeg not found or not installed. Please install FFmpeg.", e);
+            throw new IOException("cjxl (JPEG XL encoder) not found or not installed. Please install libjxl.", e);
         }
     }
 
-    private static void convertFromAVIF(Path input, Path output) throws IOException, InterruptedException {
+    private static void convertFromJXL(Path input, Path output) throws IOException, InterruptedException {
         try {
             ProcessBuilder pb = new ProcessBuilder(
-                    "ffmpeg", "-y", "-i", input.toString(), output.toString()
+                    "djxl", input.toString(), output.toString()
             );
             pb.redirectErrorStream(true);
             Process process = pb.start();
             
             int exitCode = process.waitFor();
             if (exitCode != 0) {
-                throw new IOException("FFmpeg conversion failed with exit code: " + exitCode);
+                throw new IOException("JPEG XL decoding failed with exit code: " + exitCode);
             }
         } catch (IOException e) {
-            throw new IOException("FFmpeg not found or not installed. Please install FFmpeg.", e);
+            throw new IOException("djxl (JPEG XL decoder) not found or not installed. Please install libjxl.", e);
         }
     }
 
@@ -203,7 +211,7 @@ public class Main {
 
     enum CompressionAlgorithm {
         LZ4,
-        AVIF,
+        JXL,
         NONE
     }
 }
