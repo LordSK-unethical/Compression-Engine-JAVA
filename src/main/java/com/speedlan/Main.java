@@ -64,6 +64,7 @@ public class Main {
         CompressionAlgorithm algorithm = determineAlgorithm(extension);
         System.out.println("Using algorithm: " + algorithm.name() + " for " + extension + " file");
 
+        long startTime = System.nanoTime();
         switch (algorithm) {
             case LZ4 -> compressWithLZ4(filePath, outputPath);
             case AVIF -> convertToAVIF(filePath, COMPRESSED_DIR.resolve(fileName + ".avif"));
@@ -72,7 +73,11 @@ public class Main {
                 Files.copy(filePath, outputPath, StandardCopyOption.REPLACE_EXISTING);
             }
         }
+        long endTime = System.nanoTime();
+        double durationSeconds = (endTime - startTime) / 1_000_000_000.0;
+        double durationMs = (endTime - startTime) / 1_000_000.0;
 
+        System.out.printf("Compression time: %.3f seconds (%.2f ms)%n", durationSeconds, durationMs);
         System.out.println("Compressed file saved to: " + outputPath.toAbsolutePath());
     }
 
@@ -145,22 +150,48 @@ public class Main {
     }
 
     private static void convertToAVIF(Path input, Path output) throws IOException, InterruptedException {
-        ProcessBuilder pb = new ProcessBuilder("ffmpeg", "-i", input.toString(), "-c:v", "libaom-av1", "-crf", "30", output.toString());
-        pb.redirectErrorStream(true);
-        Process process = pb.start();
-        int exitCode = process.waitFor();
-        if (exitCode != 0) {
-            throw new IOException("FFmpeg conversion failed with exit code: " + exitCode);
+        try {
+            ProcessBuilder pb = new ProcessBuilder(
+                    "ffmpeg", "-y", "-i", input.toString(),
+                    "-c:v", "libaom-av1", "-crf", "30",
+                    "-progress", "pipe:1", "-nostats",
+                    output.toString()
+            );
+            pb.redirectErrorStream(true);
+            Process process = pb.start();
+            
+            BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (line.startsWith("out_time_ms=")) {
+                    System.out.print("\rEncoding: " + (Long.parseLong(line.split("=")[1]) / 1_000_000) + " ms");
+                }
+            }
+            
+            int exitCode = process.waitFor();
+            System.out.println();
+            if (exitCode != 0) {
+                throw new IOException("FFmpeg conversion failed with exit code: " + exitCode);
+            }
+        } catch (IOException e) {
+            throw new IOException("FFmpeg not found or not installed. Please install FFmpeg.", e);
         }
     }
 
     private static void convertFromAVIF(Path input, Path output) throws IOException, InterruptedException {
-        ProcessBuilder pb = new ProcessBuilder("ffmpeg", "-i", input.toString(), output.toString());
-        pb.redirectErrorStream(true);
-        Process process = pb.start();
-        int exitCode = process.waitFor();
-        if (exitCode != 0) {
-            throw new IOException("FFmpeg conversion failed with exit code: " + exitCode);
+        try {
+            ProcessBuilder pb = new ProcessBuilder(
+                    "ffmpeg", "-y", "-i", input.toString(), output.toString()
+            );
+            pb.redirectErrorStream(true);
+            Process process = pb.start();
+            
+            int exitCode = process.waitFor();
+            if (exitCode != 0) {
+                throw new IOException("FFmpeg conversion failed with exit code: " + exitCode);
+            }
+        } catch (IOException e) {
+            throw new IOException("FFmpeg not found or not installed. Please install FFmpeg.", e);
         }
     }
 
